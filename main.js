@@ -326,26 +326,52 @@ class ReviewView extends obsidian.ItemView {
   // 整体复习：显示全文，选中文字即可标注为重点（写回笔记，下次变填空）
   renderAnnotate(back, card) {
     const pre = back.createEl('div', { cls: 'sr-fulltext' });
-    // 分段渲染：==重点== 直接显示成高亮块（不显示 == 标记），图片标记隐藏
-    // segMap 记录每个文本节点 → 它在源文中的起始位置，用于把选区映射回原文
+    // 逐行渲染 Markdown：**加粗**、*斜体*、`代码`、~~删除~~ 按格式显示，
+    // # 标题、- 列表、> 引用转成对应排版，==重点== 显示成高亮，图片/双链隐藏。
+    // segMap 记录每个文本节点 → 它在源文中的起始位置，用于把选区映射回原文。
     this.segMap = new Map();
     const paint = () => {
       pre.empty();
       this.segMap.clear();
-      const segs = this.makeSegments(card.content || '');
-      if (!segs.length) {
+      const content = card.content || '';
+      if (!content.trim()) {
         pre.setText('（这篇笔记没有可显示的文字）');
         return;
       }
-      for (const seg of segs) {
-        const t = document.createTextNode(seg.text);
-        if (seg.type === 'hl') {
-          const span = pre.createSpan({ cls: 'sr-hl' });
-          span.appendChild(t);
-        } else {
-          pre.appendChild(t);
+      const lines = content.split('\n');
+      let offset = 0;
+      for (const line of lines) {
+        const lineStart = offset;
+        offset += line.length + 1; // +1 还原换行符
+
+        // 整行只有图片 / 双链：整行隐藏
+        if (this.isHiddenLine(line)) continue;
+
+        // 行首标记：标题 / 列表 / 引用
+        let rest = line;
+        let base = lineStart;
+        let cls = 'sr-md-line';
+        let mm;
+        if ((mm = line.match(/^(#{1,6})\s+/))) {
+          cls = 'sr-md-line sr-md-heading';
+          base = lineStart + mm[0].length;
+          rest = line.slice(mm[0].length);
+        } else if ((mm = line.match(/^\s*[-*+]\s+/))) {
+          cls = 'sr-md-line sr-md-li';
+          base = lineStart + mm[0].length;
+          rest = line.slice(mm[0].length);
+        } else if ((mm = line.match(/^\s*>\s?/))) {
+          cls = 'sr-md-line sr-md-quote';
+          base = lineStart + mm[0].length;
+          rest = line.slice(mm[0].length);
         }
-        this.segMap.set(t, seg.map);
+
+        const lineEl = pre.createDiv({ cls });
+        if (rest === '') {
+          lineEl.addClass('sr-md-empty');
+          continue;
+        }
+        this.tokenizeLine(lineEl, rest, base);
       }
     };
     paint();
@@ -420,59 +446,70 @@ class ReviewView extends obsidian.ItemView {
     return null;
   }
 
-  // 把一段源文转成显示文本：去掉 **、*、`、~~ 等强调标记，
-  // 返回 { display, map }，map[i] = 显示第 i 个字在源文中的位置
-  buildRun(slice, base) {
-    let display = '';
-    const map = [];
-    let i = 0;
-    while (i < slice.length) {
-      const two = slice.substr(i, 2);
-      if (two === '**' || two === '__' || two === '~~') { i += 2; continue; }
-      const c = slice[i];
-      if (c === '*' || c === '`') { i += 1; continue; }
-      display += c;
-      map.push(base + i);
-      i += 1;
-    }
-    map.push(base + slice.length);
-    return { display, map };
+  // 整行是否只有图片 / 双链（这种行整行隐藏）
+  isHiddenLine(line) {
+    const t = line.trim();
+    if (!t) return false; // 空行是段落间隔，保留
+    const imgFull = new RegExp(
+      `^(?:!\\[\\[[^\\]]*?\\.(?:${IMG_EXT})(?:\\|[^\\]]*)?\\]\\]|!\\[[^\\]]*\\]\\([^)]*?\\.(?:${IMG_EXT})[^)]*\\))$`,
+      'i'
+    );
+    return imgFull.test(t) || /^!?\[\[[^\]\n]*\]\]$/.test(t);
   }
 
-  // 把源文切成片段：普通文本 / ==重点==（去标记） / 图片·双链（隐藏）
-  makeSegments(content) {
-    const tokenRe = new RegExp(
+  // 在一行内解析行内 Markdown，渲染成带样式的（可嵌套）文本节点，并记录源文映射
+  tokenizeLine(el, text, base) {
+    const addText = (s, srcStart) => {
+      if (!s) return;
+      const node = document.createTextNode(s);
+      el.appendChild(node);
+      const map = [];
+      for (let k = 0; k <= s.length; k++) map.push(srcStart + k);
+      this.segMap.set(node, map);
+    };
+    // 样式片段：递归解析内部，使 ==重点== 能嵌在 **加粗** 里
+    const addStyled = (cls, inner, innerBase) => {
+      const span = el.createSpan({ cls });
+      this.tokenizeLine(span, inner, innerBase);
+    };
+
+    const re = new RegExp(
       `(!\\[\\[[^\\]]*?\\.(?:${IMG_EXT})(?:\\|[^\\]]*)?\\]\\]|!\\[[^\\]]*\\]\\([^)]*?\\.(?:${IMG_EXT})[^)]*\\))` + // 1 图片
-        `|==([^=\\n]+?)==` + // 2 重点
-        `|(!?\\[\\[[^\\]\\n]*\\]\\])`, // 3 双链 / 嵌入
+        `|(!?\\[\\[[^\\]\\n]*\\]\\])` + // 2 双链
+        `|==([^=\\n]+?)==` + // 3 重点
+        `|\\*\\*([^\\n]+?)\\*\\*` + // 4 加粗
+        `|~~([^\\n]+?)~~` + // 5 删除线
+        '|`([^`\\n]+?)`' + // 6 代码（不递归）
+        `|\\*([^*\\n]+?)\\*`, // 7 斜体
       'gi'
     );
-    const segs = [];
     let last = 0;
     let m;
-    const pushText = (start, end) => {
-      if (end <= start) return;
-      const run = this.buildRun(content.slice(start, end), start);
-      if (run.display.length) segs.push({ type: 'text', text: run.display, map: run.map });
-    };
-    while ((m = tokenRe.exec(content))) {
-      if (m.index > last) pushText(last, m.index);
-      if (m[1] != null || m[3] != null) {
-        // 图片 / 双链：隐藏；整行只有它时连换行一起去掉
-        let end = m.index + m[0].length;
-        const aloneOnLine = m.index === 0 || content[m.index - 1] === '\n';
-        if (aloneOnLine && content[end] === '\n') end += 1;
-        last = end;
-        tokenRe.lastIndex = end;
-      } else {
-        // 重点：显示内部文字（同样去标记），源文起点在 == 之后
-        const run = this.buildRun(m[2], m.index + 2);
-        segs.push({ type: 'hl', text: run.display, map: run.map });
-        last = m.index + m[0].length;
+    while ((m = re.exec(text))) {
+      if (m.index > last) addText(text.slice(last, m.index), base + last);
+      if (m[1] != null || m[2] != null) {
+        // 图片 / 双链：隐藏
+      } else if (m[3] != null) {
+        addStyled('sr-hl', m[3], base + m.index + 2);
+      } else if (m[4] != null) {
+        addStyled('sr-md-bold', m[4], base + m.index + 2);
+      } else if (m[5] != null) {
+        addStyled('sr-md-strike', m[5], base + m.index + 2);
+      } else if (m[6] != null) {
+        // 代码：原样显示，不再递归解析内部
+        const span = el.createSpan({ cls: 'sr-md-code' });
+        const node = document.createTextNode(m[6]);
+        span.appendChild(node);
+        const b = base + m.index + 1;
+        const map = [];
+        for (let k = 0; k <= m[6].length; k++) map.push(b + k);
+        this.segMap.set(node, map);
+      } else if (m[7] != null) {
+        addStyled('sr-md-italic', m[7], base + m.index + 1);
       }
+      last = m.index + m[0].length;
     }
-    pushText(last, content.length);
-    return segs;
+    if (last < text.length) addText(text.slice(last), base + last);
   }
 
   // 评价后推进（已写入复习记录）

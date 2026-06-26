@@ -135,7 +135,6 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  white-space: pre-wrap;
   word-break: break-word;
   font-size: 0.9em;
   line-height: 1.7;
@@ -145,6 +144,52 @@
   padding: 14px;
   user-select: text;
   -webkit-user-select: text;
+}
+
+/* 逐行 Markdown 渲染 */
+.spaced-review-panel .sr-md-line {
+  white-space: pre-wrap;
+}
+.spaced-review-panel .sr-md-empty {
+  height: 0.7em;
+}
+.spaced-review-panel .sr-md-heading {
+  font-weight: 700;
+  font-size: 1.08em;
+  letter-spacing: -0.01em;
+  margin: 4px 0 2px;
+}
+.spaced-review-panel .sr-md-li {
+  padding-left: 1.3em;
+  position: relative;
+}
+.spaced-review-panel .sr-md-li::before {
+  content: "•";
+  position: absolute;
+  left: 0.35em;
+  color: var(--text-muted);
+}
+.spaced-review-panel .sr-md-quote {
+  padding-left: 0.8em;
+  border-left: 3px solid var(--background-modifier-border);
+  color: var(--text-muted);
+}
+.spaced-review-panel .sr-md-bold {
+  font-weight: 700;
+}
+.spaced-review-panel .sr-md-italic {
+  font-style: italic;
+}
+.spaced-review-panel .sr-md-strike {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+.spaced-review-panel .sr-md-code {
+  font-family: var(--font-monospace, monospace);
+  font-size: 0.88em;
+  background: var(--sr-fill-strong);
+  border-radius: 4px;
+  padding: 0 4px;
 }
 .spaced-review-panel .sr-fulltext .sr-hl {
   background: var(--sr-fill-strong);

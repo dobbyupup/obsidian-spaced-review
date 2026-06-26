@@ -1,7 +1,7 @@
 {
   "id": "spaced-review",
   "name": "间隔复习 Spaced Review",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minAppVersion": "1.4.0",
   "description": "卡片式间隔复习：选中笔记重点一键挖空成填空卡，按 1/3/7/15/30 天间隔重复提醒你回顾。Flashcard-style spaced repetition for your notes.",
   "author": "dobbyupup",
