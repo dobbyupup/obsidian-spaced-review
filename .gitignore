@@ -1,0 +1,9 @@
+# 用户个人数据，绝不提交
+data.json
+
+# 系统 / 编辑器
+.DS_Store
+*.log
+node_modules/
+.idea/
+.vscode/
